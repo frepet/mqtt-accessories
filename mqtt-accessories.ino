@@ -27,6 +27,10 @@ struct DecouplerCfg {
 
 static TurnoutCfg TURNOUTS[] = {
   { 101, 23, 18 },
+  // TODO(verify): pins for 102 are a placeholder choice, not yet checked
+  // against the FET board. GPIO 25/26 are free here, not strapping pins and
+  // not the default I2C pins (21/22, kept free for a future servo board).
+  { 102, 25, 26 },
 };
 
 static DecouplerCfg DECOUPLERS[] = {

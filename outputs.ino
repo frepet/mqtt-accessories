@@ -1,4 +1,15 @@
 // ---- Output scheduler (one coil at a time) ----
+//
+// Safety: the end of every coil pulse is driven by a one-shot esp_timer, which
+// runs in its own high-priority FreeRTOS task. It does NOT depend on loop(),
+// so a blocking WiFi/MQTT reconnect (or anything else that stalls loop()) can
+// never leave a solenoid energised. loop() only handles the bookkeeping that
+// follows (status publish, starting the next queued job).
+#include <esp_timer.h>
+
+// Hard cap on any single pulse, regardless of configuration.
+static const uint32_t MAX_PULSE_MS = 500;
+
 struct PulseJob {
   uint8_t pin;
   uint32_t durationMs;
@@ -15,6 +26,21 @@ static size_t qHead = 0, qTail = 0;
 static bool pulsing = false;
 static PulseJob current;
 static uint32_t pulseEndMs = 0;
+
+static esp_timer_handle_t pulseTimer = nullptr;
+static const uint8_t NO_PIN = 0xFF;
+static volatile uint8_t activePin = NO_PIN;   // pin the timer must switch off
+static volatile bool pulseDone = false;       // set by timer, consumed by loop()
+
+// Runs in the esp_timer task, independent of loop().
+static void pulseTimerCb(void*) {
+  uint8_t pin = activePin;
+  if (pin != NO_PIN) {
+    digitalWrite(pin, LOW);
+    activePin = NO_PIN;
+  }
+  pulseDone = true;
+}
 
 static bool queueEmpty() { return qHead == qTail; }
 static bool queueFull()  { return ((qTail + 1) % PULSE_QUEUE_LEN) == qHead; }
@@ -64,10 +90,24 @@ void setupOutputs() {
     pinMode(DECOUPLERS[i].pin, OUTPUT);
     digitalWrite(DECOUPLERS[i].pin, LOW);
   }
+
+  const esp_timer_create_args_t args = {
+    .callback = &pulseTimerCb,
+    .arg = nullptr,
+    .dispatch_method = ESP_TIMER_TASK,
+    .name = "coil_pulse",
+  };
+  if (esp_timer_create(&args, &pulseTimer) != ESP_OK) {
+    pulseTimer = nullptr;
+    Serial.println("FATAL: could not create pulse timer, outputs disabled");
+  }
 }
 
 void allOutputsOff() {
   // Immediately shut down any active coil
+  if (pulseTimer) esp_timer_stop(pulseTimer);
+  activePin = NO_PIN;
+  pulseDone = false;
   for (size_t i = 0; i < TURNOUT_COUNT; i++) {
     digitalWrite(TURNOUTS[i].pinStraight, LOW);
     digitalWrite(TURNOUTS[i].pinTurn, LOW);
@@ -111,20 +151,31 @@ void handleOutputs() {
   const uint32_t now = millis();
 
   if (pulsing) {
-    if ((int32_t)(now - pulseEndMs) >= 0) {
-      // End pulse
-      digitalWrite(current.pin, LOW);
-      pulsing = false;
+    // Normal path: the timer has already switched the coil off.
+    // Backstop: if the timer somehow did not fire, force it off here too.
+    bool overdue = (int32_t)(now - pulseEndMs) >= (int32_t)MAX_PULSE_MS;
+    if (!pulseDone && !overdue) return;
 
-      // Publish status after pulse completes
-      if (current.kind == PulseJob::TURNOUT) {
-        publishTurnoutStatus(current.id, current.value, /*retained=*/true);
-      } else {
-        publishDecouplerPulse(current.id); // non-retained
-      }
+    if (overdue && !pulseDone) {
+      if (pulseTimer) esp_timer_stop(pulseTimer);
+      activePin = NO_PIN;
+      Serial.println("WARN: pulse timer overdue, forcing coil off");
+    }
+    digitalWrite(current.pin, LOW); // idempotent
+    pulsing = false;
+    pulseDone = false;
+
+    // Publish status after pulse completes
+    if (current.kind == PulseJob::TURNOUT) {
+      publishTurnoutStatus(current.id, current.value, /*retained=*/true);
+    } else {
+      publishDecouplerPulse(current.id); // non-retained
     }
     return;
   }
+
+  // Never energise a coil if we cannot guarantee it gets switched off.
+  if (!pulseTimer) return;
 
   // If idle, start next job
   PulseJob next;
@@ -133,9 +184,17 @@ void handleOutputs() {
 
     // Hard safety: never allow absurdly long pulses
     uint32_t d = current.durationMs;
-    if (d > 500) d = 500;
+    if (d > MAX_PULSE_MS) d = MAX_PULSE_MS;
 
+    pulseDone = false;
+    activePin = current.pin;
     digitalWrite(current.pin, HIGH);
+    if (esp_timer_start_once(pulseTimer, (uint64_t)d * 1000ULL) != ESP_OK) {
+      digitalWrite(current.pin, LOW);
+      activePin = NO_PIN;
+      Serial.println("Pulse timer start failed, job dropped");
+      return;
+    }
     pulseEndMs = now + d;
     pulsing = true;
   }
