@@ -9,6 +9,11 @@ static const uint16_t MQTT_PORT = 1883;
 
 static const char* LAYOUT = "dev";
 
+// Name of this board on MQTT: layout/<LAYOUT>/status/online/<DEVICE_NAME> and the retained device
+// announcement layout/<LAYOUT>/status/devices/<DEVICE_NAME>, which the control app reads to learn which
+// turnouts and decouplers exist. Give every board its own name.
+static const char* DEVICE_NAME = "fet";
+
 // Pulse timing (you can override per type if you want)
 static const uint32_t TURNOUT_PULSE_MS   = 100;
 static const uint32_t DECOUPLER_PULSE_MS = 100;
