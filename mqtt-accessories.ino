@@ -7,7 +7,7 @@
 
 static const uint16_t MQTT_PORT = 1883;
 
-static const char* LAYOUT = "dev";
+static const char* LAYOUT = "inglenook";
 
 // Name of this board on MQTT: layout/<LAYOUT>/status/online/<DEVICE_NAME> and the retained device
 // announcement layout/<LAYOUT>/status/devices/<DEVICE_NAME>, which the control app reads to learn which
