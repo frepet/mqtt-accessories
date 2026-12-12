@@ -13,8 +13,36 @@ static void buildTopic(char* out, size_t n, const char* kind, const char* item, 
 }
 
 static void buildOnlineTopic() {
-  // layout/<LAYOUT>/status/online/<clientId>
-  snprintf(topicOnline, sizeof(topicOnline), "layout/%s/status/online/%s", LAYOUT, payloadClientId);
+  // layout/<LAYOUT>/status/online/<DEVICE_NAME>
+  snprintf(topicOnline, sizeof(topicOnline), "layout/%s/status/online/%s", LAYOUT, DEVICE_NAME);
+}
+
+// Retained layout/<LAYOUT>/status/devices/<DEVICE_NAME>:
+//   {"kind":"fet-board","turnouts":[101,102],"decouplers":[101,102,103],"blocks":[],"readers":[]}
+// Built from the TURNOUTS / DECOUPLERS maps, so the control app always matches the flashed firmware.
+static void publishDevices() {
+  char topic[128];
+  snprintf(topic, sizeof(topic), "layout/%s/status/devices/%s", LAYOUT, DEVICE_NAME);
+
+  char p[256];
+  size_t n = snprintf(p, sizeof(p), "{\"kind\":\"fet-board\",\"turnouts\":[");
+  for (size_t i = 0; i < TURNOUT_COUNT && n < sizeof(p); i++) {
+    n += snprintf(p + n, sizeof(p) - n, "%s%u", i ? "," : "", (unsigned)TURNOUTS[i].id);
+  }
+  if (n < sizeof(p)) n += snprintf(p + n, sizeof(p) - n, "],\"decouplers\":[");
+  for (size_t i = 0; i < DECOUPLER_COUNT && n < sizeof(p); i++) {
+    n += snprintf(p + n, sizeof(p) - n, "%s%u", i ? "," : "", (unsigned)DECOUPLERS[i].id);
+  }
+  if (n < sizeof(p)) n += snprintf(p + n, sizeof(p) - n, "],\"blocks\":[],\"readers\":[]}");
+  if (n >= sizeof(p)) {
+    Serial.println("Device announcement too long, not sent");
+    return;
+  }
+  if (!mqtt.publish(topic, p, /*retained=*/true)) {
+    Serial.println("Device announcement failed (raise MQTT buffer size?)");
+  } else {
+    Serial.printf("Announced %s: %s\n", topic, p);
+  }
 }
 
 static void ensureWiFi() {
@@ -98,7 +126,7 @@ static void subscribeCmd() {
 static void ensureMQTT() {
   if (mqtt.connected()) return;
 
-  // Unique client id
+  // Unique client id (the MQTT session); the board's name on the topics is DEVICE_NAME
   snprintf(payloadClientId, sizeof(payloadClientId), "acc-%08lx", (unsigned long)(ESP.getEfuseMac() & 0xFFFFFFFF));
   buildOnlineTopic();
 
@@ -111,13 +139,16 @@ static void ensureMQTT() {
   }
 
   if (ok) {
+    Serial.printf("MQTT connected to %s as %s, topic root layout/%s\n", MQTT_HOST, DEVICE_NAME, LAYOUT);
     subscribeCmd();
     publishOnline(true);
+    publishDevices();
 
     // Optional: on connect, re-publish retained turnout statuses if you keep state.
     // Since we publish status after every pulse, retained topics will already be set.
     // If you want "boot defaults", do it here.
   } else {
+    Serial.printf("MQTT connect to %s failed, state %d; retrying\n", MQTT_HOST, mqtt.state());
     delay(500);
   }
 }
@@ -137,7 +168,11 @@ void handleMQTT() {
 void setupWiFi() {
   WiFi.mode(WIFI_STA);
   WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+  Serial.printf("WiFi: connecting to %s", WIFI_SSID);
   while (WiFi.status() != WL_CONNECTED) {
     delay(250);
+    Serial.print(".");
   }
+  Serial.print("\nWiFi connected, IP ");
+  Serial.println(WiFi.localIP());
 }

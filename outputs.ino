@@ -133,9 +133,22 @@ bool requestTurnoutPulse(uint16_t id, uint8_t dir01) {
   return enqueueJob(j);
 }
 
+// Is a pulse on this pin running or waiting in the queue?
+static bool pinBusy(uint8_t pin) {
+  if (pulsing && current.pin == pin) return true;
+  for (size_t i = qHead; i != qTail; i = (i + 1) % PULSE_QUEUE_LEN) {
+    if (queueBuf[i].pin == pin) return true;
+  }
+  return false;
+}
+
 bool requestDecouplerPulse(uint16_t id) {
   DecouplerCfg* d = findDecoupler(id);
   if (!d) return false;
+
+  // Ganged decouplers share a pin: a pulse already on its way fires this one
+  // too (and reports it), so "fire all" is one pulse, not three back to back.
+  if (pinBusy(d->pin)) return true;
 
   PulseJob j;
   j.kind = PulseJob::DECOUPLER;
@@ -169,7 +182,10 @@ void handleOutputs() {
     if (current.kind == PulseJob::TURNOUT) {
       publishTurnoutStatus(current.id, current.value, /*retained=*/true);
     } else {
-      publishDecouplerPulse(current.id); // non-retained
+      // Report every decoupler on this pin: ganged ones fired with it.
+      for (size_t i = 0; i < DECOUPLER_COUNT; i++) {
+        if (DECOUPLERS[i].pin == current.pin) publishDecouplerPulse(DECOUPLERS[i].id); // non-retained
+      }
     }
     return;
   }
@@ -197,5 +213,8 @@ void handleOutputs() {
     }
     pulseEndMs = now + d;
     pulsing = true;
+    Serial.printf("Pulse %s %u on GPIO %u, %u ms\n",
+                  current.kind == PulseJob::TURNOUT ? "turnout" : "decoupler",
+                  (unsigned)current.id, (unsigned)current.pin, (unsigned)d);
   }
 }
