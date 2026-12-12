@@ -40,6 +40,8 @@ static void publishDevices() {
   }
   if (!mqtt.publish(topic, p, /*retained=*/true)) {
     Serial.println("Device announcement failed (raise MQTT buffer size?)");
+  } else {
+    Serial.printf("Announced %s: %s\n", topic, p);
   }
 }
 
@@ -137,6 +139,7 @@ static void ensureMQTT() {
   }
 
   if (ok) {
+    Serial.printf("MQTT connected to %s as %s, topic root layout/%s\n", MQTT_HOST, DEVICE_NAME, LAYOUT);
     subscribeCmd();
     publishOnline(true);
     publishDevices();
@@ -145,6 +148,7 @@ static void ensureMQTT() {
     // Since we publish status after every pulse, retained topics will already be set.
     // If you want "boot defaults", do it here.
   } else {
+    Serial.printf("MQTT connect to %s failed, state %d; retrying\n", MQTT_HOST, mqtt.state());
     delay(500);
   }
 }
@@ -164,7 +168,11 @@ void handleMQTT() {
 void setupWiFi() {
   WiFi.mode(WIFI_STA);
   WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+  Serial.printf("WiFi: connecting to %s", WIFI_SSID);
   while (WiFi.status() != WL_CONNECTED) {
     delay(250);
+    Serial.print(".");
   }
+  Serial.print("\nWiFi connected, IP ");
+  Serial.println(WiFi.localIP());
 }

@@ -30,23 +30,26 @@ struct DecouplerCfg {
   uint8_t pin;
 };
 
+// The FET board has 5 IRLZ44N channels, on the five GPIOs the first firmware
+// used: 23, 18, 17, 16, 13. Two turnouts take two coils each (4 channels).
 static TurnoutCfg TURNOUTS[] = {
   { 101, 23, 18 },
-  // TODO(verify): pins for 102 are a placeholder choice, not yet checked
-  // against the FET board. GPIO 25/26 are free here, not strapping pins and
-  // not the default I2C pins (21/22, kept free for a future servo board).
-  { 102, 25, 26 },
+  { 102, 17, 16 },
 };
 
+// All three decouplers are wired in parallel on the 5th channel, so they share
+// a pin and always fire together. Each keeps its own id, so the control app's
+// U1/U2/U3 buttons work unchanged; any one of them fires all three, and the
+// board reports all three as fired (see outputs.ino). Give one its own channel
+// later by changing its pin here, nothing else needs to change.
 static DecouplerCfg DECOUPLERS[] = {
-  { 101, 17 },
-  { 102, 16 },
+  { 101, 13 },
+  { 102, 13 },
   { 103, 13 },
 };
 
 static const size_t TURNOUT_COUNT   = sizeof(TURNOUTS)   / sizeof(TURNOUTS[0]);
 static const size_t DECOUPLER_COUNT = sizeof(DECOUPLERS) / sizeof(DECOUPLERS[0]);
-static const short LED_BUILTIN = 22;
 
 // ---------- Forward declarations (implemented in other tabs) ----------
 void setupWiFi();
@@ -66,6 +69,7 @@ void allOutputsOff();
 
 void setup() {
   Serial.begin(115200);
+  Serial.println("\nmqtt-accessories (FET board) starting");
 
   setupOutputs();
   setupWiFi();
